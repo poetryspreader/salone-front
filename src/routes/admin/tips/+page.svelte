@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onMount } from "svelte";
     import WorkerPicker from '$lib/components/tipsWorkerPicker.svelte';
     import TipsPeriodCard from '$lib/components/tipsPeriodCard.svelte';
     import TimeSlotAssigner from '$lib/components/timeSlotAssigner.svelte';
@@ -11,12 +10,7 @@
 
     injectAnalytics({ mode: dev ? 'development' : 'production' });
 
-    type Worker = {
-        _id: string,
-        name: string;
-        surname: string;
-        baseCoefficient: number;
-    };
+    import { workersState, getWorkers } from "$lib/stores/workers.svelte";
 
     type Slot = {
         key: string;
@@ -42,7 +36,7 @@
         freeBalance: number
     };
 
-    let workers = $state<Worker[]>([]);
+    // let workers = $state<Worker[]>([]);
     let selectedWorkers = $state([]);
     let periods = $state([]);
     let totalTips = $state();
@@ -53,31 +47,9 @@
     let totalPerWorker = $state<TotalPerWorker[]>([]);
     let isLoading = $state(false);
 
-    let workersLoaded = false;
-
-    $effect(async () => {
-        if (!$token || workersLoaded) {
-            return;
-        }
-
-        try {
-            workersLoaded = true;
-
-            const res = await fetch(`${PUBLIC_API_URL}/api/workers`, {
-                headers: {
-                    Authorization: `Bearer ${$token}`
-                }
-            });
-
-            if (!res.ok) {
-                throw new Error(`HTTP error: ${res.status}`);
-            }
-
-            workers = await res.json();
-        } catch (error) {
-            console.error("Failed to load workers:", error);
-            workers = [];
-            workersLoaded = false; // чтобы можно было повторить попытку
+    $effect(() => {
+        if ($token) {
+            getWorkers($token);
         }
     });
 
@@ -123,137 +95,141 @@
     }
 
     function getWorkerById(workerId: string) {
-        return workers.find((w) => w._id === workerId);
+        return workersState.workers.find((w) => w._id === workerId);
     }
 
 </script>
+<div class="tips">
+    <div class="updates-card">
+        <div class="updates-header">
+            <span class="updates-badge">Updates:</span>
+        </div>
 
-<div class="updates-card">
-    <div class="updates-header">
-        <span class="updates-badge">Updates:</span>
+        <ul class="updates-list">
+            <li>Деньги на развоз теперь рассчитываются процентуально от каждого периода,</li>
+            <li>итоговые чаевые по каждому сотруднику теперь округляются до ближайшего числа, кратного 5,</li>
+            <li>добавлена общая сумма всех остатков от округлений.</li>
+        </ul>
     </div>
 
-    <ul class="updates-list">
-        <li>Деньги на развоз теперь рассчитываются процентуально от каждого периода,</li>
-        <li>итоговые чаевые по каждому сотруднику теперь округляются до ближайшего числа, кратного 5,</li>
-        <li>добавлена общая сумма всех остатков от округлений.</li>
-    </ul>
-</div>
+    <TipsPeriodCard bind:periods bind:totalTips bind:transportFund />
+    <WorkerPicker workers={workersState.workers} bind:selectedWorkers />
+    <TimeSlotAssigner workers={workersState.workers} {periods} {selectedWorkers} bind:slots />
 
-<TipsPeriodCard bind:periods bind:totalTips bind:transportFund />
-<WorkerPicker {workers} bind:selectedWorkers />
-<TimeSlotAssigner {workers} {periods} {selectedWorkers} bind:slots />
-
-{#if slots.length !== 0}
-    <button
+    {#if slots.length !== 0}
+        <button
             type="button"
             class="submit-btn"
             on:click={sendTips}
             disabled={isLoading}
             class:loading={isLoading}
-    >
-        {#if isLoading}
-            CALCULATING...
-        {:else}
-            CALCULATE TIPS
-        {/if}
-    </button>
-{/if}
+        >
+            {#if isLoading}
+                CALCULATING...
+            {:else}
+                CALCULATE TIPS
+            {/if}
+        </button>
+    {/if}
 
-{#if data.length > 0}
-    <div class="summary">
-        <div class="summary-card">
-            <div class="summary-title">Kitchen tips</div>
-            <div class="summary-value">{meta?.totalKitchenTips?.toFixed(2)}</div>
+    {#if data.length > 0}
+        <div class="summary">
+            <div class="summary-card">
+                <div class="summary-title">Kitchen tips</div>
+                <div class="summary-value">{meta?.totalKitchenTips?.toFixed(2)}</div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-title">Transport fund</div>
+                <div class="summary-value">{meta?.transportFund?.toFixed(2)}</div>
+            </div>
         </div>
+        {#each data as dataItem}
+            <div class="slot-card">
 
-        <div class="summary-card">
-            <div class="summary-title">Transport fund</div>
-            <div class="summary-value">{meta?.transportFund?.toFixed(2)}</div>
-        </div>
-    </div>
-    {#each data as dataItem}
-        <div class="slot-card">
+                <!-- 1. LABEL -->
+                <div class="slot-header">
+                    <div class="title">{dataItem.label ?? ''}</div>
+                </div>
 
-            <!-- 1. LABEL -->
-            <div class="slot-header">
-                <div class="title">{dataItem.label ?? ''}</div>
+                <!-- 2. CLEAN TIPS -->
+                <div class="row">
+                    Clean tips: <b>{dataItem.cleanTipsPerPeriod.toFixed(2) ?? 0}</b>
+                </div>
+
+                <!-- 3. KITCHEN -->
+                <div class="row">
+                    Kitchen: <b>{dataItem.kitchenPerPeriod.toFixed(2) ?? 0}</b>
+                </div>
+
+                <!-- 4. TRANSPORT -->
+                <div class="row">
+                    Transport: <b>{dataItem.transportPerPeriod.toFixed(2) ?? 0}</b>
+                </div>
+
+                <!-- 5. CLEAN AMOUNT -->
+                <div class="row total">
+                    Clean amount: <b>{dataItem.cleanAmountPerPeriod.toFixed(2) ?? 0}</b>
+                </div>
+
+                <!-- 6. WORKERS -->
+                <div class="workers">
+                    {#each dataItem.workersWithPay ?? [] as w}
+                        <div class="worker">
+                            <div class="name">
+                                {getWorkerById(w.worker)?.name}
+                                {getWorkerById(w.worker)?.surname}
+                            </div>
+
+                            <div class="info">
+                                start: <b>{w.shiftStart}</b>
+                            </div>
+
+                            <div class="coef">
+                                coef: <b>{w.baseCoefficient}</b>
+                            </div>
+
+                            <div class="payout">
+                                <b>{w.payout.toFixed(2)}€</b>
+                            </div>
+                        </div>
+                    {/each}
+                </div>
             </div>
+        {/each}
 
-            <!-- 2. CLEAN TIPS -->
-            <div class="row">
-                Clean tips: <b>{dataItem.cleanTipsPerPeriod.toFixed(2) ?? 0}</b>
-            </div>
+        {#if totalPerWorker.length > 0}
+            <div class="workers-total">
+                <h3>Workers total payout:</h3>
 
-            <!-- 3. KITCHEN -->
-            <div class="row">
-                Kitchen: <b>{dataItem.kitchenPerPeriod.toFixed(2) ?? 0}</b>
-            </div>
-
-            <!-- 4. TRANSPORT -->
-            <div class="row">
-                Transport: <b>{dataItem.transportPerPeriod.toFixed(2) ?? 0}</b>
-            </div>
-
-            <!-- 5. CLEAN AMOUNT -->
-            <div class="row total">
-                Clean amount: <b>{dataItem.cleanAmountPerPeriod.toFixed(2) ?? 0}</b>
-            </div>
-
-            <!-- 6. WORKERS -->
-            <div class="workers">
-                {#each dataItem.workersWithPay ?? [] as w}
-                    <div class="worker">
+                {#each totalPerWorker as w}
+                    <div class="worker-row">
                         <div class="name">
                             {getWorkerById(w.worker)?.name}
                             {getWorkerById(w.worker)?.surname}
                         </div>
 
-                        <div class="info">
-                            start: <b>{w.shiftStart}</b>
-                        </div>
-
-                        <div class="coef">
-                            coef: <b>{w.baseCoefficient}</b>
-                        </div>
-
                         <div class="payout">
-                            <b>{w.payout.toFixed(2)}€</b>
+                            {w.totalPayout}€
                         </div>
                     </div>
                 {/each}
             </div>
-        </div>
-    {/each}
-
-    {#if totalPerWorker.length > 0}
-        <div class="workers-total">
-            <h3>Workers total payout:</h3>
-
-            {#each totalPerWorker as w}
-                <div class="worker-row">
-                    <div class="name">
-                        {getWorkerById(w.worker)?.name}
-                        {getWorkerById(w.worker)?.surname}
-                    </div>
-
-                    <div class="payout">
-                        {w.totalPayout}€
-                    </div>
-                </div>
-            {/each}
-        </div>
+        {/if}
+        {#if data.length > 0}
+            <div class="free-balance-card">
+                <div class="title">💰 Free balance</div>
+                <div class="value">{meta?.totalFreeBalance.toFixed(2)}</div>
+            </div>
+        {/if}
     {/if}
-    {#if data.length > 0}
-        <div class="free-balance-card">
-            <div class="title">💰 Free balance</div>
-            <div class="value">{meta?.totalFreeBalance.toFixed(2)}</div>
-        </div>
-    {/if}
-{/if}
-
+</div>
 
 <style>
+    .tips {
+        max-width: 550px;
+        margin: 0 auto;
+    }
     .updates-card {
         background: #fee2e2; /* светло-красный фон */
         border: 1px solid #fecaca;
@@ -449,15 +425,9 @@
         font-weight: bold;
     }
 
-    @media (max-width: 480px) {
-        /*.fields {*/
-        /*    grid-template-columns: 1fr 1fr;*/
-        /*    gap: 10px;*/
-        /*}*/
-
-        /*.field input {*/
-        /*    height: 46px;*/
-        /*    font-size: 16px;*/
-        /*}*/
+    @media (max-width: 580px) {
+        .tips {
+            padding: 0 20px;
+        }
     }
 </style>

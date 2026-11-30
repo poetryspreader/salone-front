@@ -78,9 +78,7 @@
 	}
 
 	.main {
-		max-width: 550px;
 		margin: 35px auto 0;
-		padding: 0 25px;
 	}
 	.top {
 		width: 100%;
@@ -152,5 +150,11 @@
 
 	.links .link {
 		width: 45px;
+	}
+
+	@media (max-width: 500px) {
+		.main {
+			padding: 0;
+		}
 	}
 </style>
