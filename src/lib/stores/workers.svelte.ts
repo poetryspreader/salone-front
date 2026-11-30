@@ -7,11 +7,20 @@ export type Worker = {
     surname: string;
     role: string
     baseCoefficient: number;
+    active?: boolean;
 };
+
+// роли, которые не участвуют в общих чаевых и не показываются в Staff
+export const NON_TIPS_ROLES = ["shibui"];
+
+export function isTipsWorker(worker: Worker) {
+    return !NON_TIPS_ROLES.includes(worker.role);
+}
 
 export const workersState = $state({
     workers: [] as Worker[],
     loaded: false,
+    archived: [] as Worker[],
 
     addWorker(worker: Worker) {
         this.workers.push(worker);
@@ -99,5 +108,32 @@ export async function deleteWorker(
         }
     );
 
+    const archivedWorker = workersState.workers.find(w => w._id === workerId);
     workersState.removeWorker(workerId);
+    if (archivedWorker) {
+        workersState.archived = [...workersState.archived, { ...archivedWorker, active: false }];
+    }
+}
+
+export async function getArchivedWorkers(token: string) {
+    workersState.archived = await apiRequest<Worker[]>(
+        "/api/workers?archived=1",
+        token
+    );
+}
+
+export async function restoreWorker(
+    workerId: string,
+    token: string
+) {
+    const restored = await apiRequest<Worker>(
+        `/api/workers/${workerId}/restore`,
+        token,
+        {
+            method: "POST"
+        }
+    );
+
+    workersState.archived = workersState.archived.filter(w => w._id !== workerId);
+    workersState.addWorker(restored);
 }

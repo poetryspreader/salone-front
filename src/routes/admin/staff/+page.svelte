@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { workersState, getWorkers, createWorker, editWorker, deleteWorker } from "$lib/stores/workers.svelte";
+    import { workersState, getWorkers, createWorker, editWorker, deleteWorker, getArchivedWorkers, restoreWorker, isTipsWorker } from "$lib/stores/workers.svelte";
     import { getRoles, rolesState } from "$lib/stores/roles.svelte";
     import type { Worker } from "$lib/stores/workers.svelte";
     import { token } from "$lib/stores/auth";
@@ -104,10 +104,41 @@
         cancelEditing();
     }
 
+    // Shibui не показываем в Staff — у них свои чаевые
+    let staffWorkers = $derived(workersState.workers.filter(isTipsWorker));
+    let shibuiWorkers = $derived(workersState.workers.filter((w) => !isTipsWorker(w)));
+    let archivedWorkers = $derived(workersState.archived);
+
+    let showArchived = $state(false);
+    let archivedLoaded = false;
+
+    async function toggleArchived() {
+        showArchived = !showArchived;
+
+        if (showArchived && !archivedLoaded && $token) {
+            try {
+                await getArchivedWorkers($token);
+                archivedLoaded = true;
+            } catch (error) {
+                console.error(error);
+            }
+        }
+    }
+
+    async function handleRestoreWorker(workerId: string) {
+        if (!$token) return;
+
+        try {
+            await restoreWorker(workerId, $token);
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
     async function handleDeleteWorker(workerId: string) {
         if (!$token) return;
 
-        if (!confirm("Are you sure you want to delete this worker?")) {
+        if (!confirm("Move this worker to the archive? They stay in past schedules and can be restored.")) {
             return;
         }
 
@@ -124,7 +155,7 @@
         <div class="label">Staff</div>
 
         <div class="worker-count">
-            <span>{workersState.workers.length}</span>
+            <span>{staffWorkers.length}</span>
             team members
         </div>
     </div>
@@ -141,7 +172,7 @@
             </thead>
 
             <tbody>
-            {#each workersState.workers as worker (worker._id)}
+            {#each staffWorkers as worker (worker._id)}
                 <tr>
                     <td>
                         <div class="employee">
@@ -201,7 +232,8 @@
 
                             <button
                                 class="action-button delete"
-                                aria-label="Delete worker"
+                                aria-label="Archive worker"
+                                title="Archive"
                                 onclick={() => handleDeleteWorker(worker._id)}
                             >
                                 <svg viewBox="0 0 24 24" fill="none">
@@ -251,12 +283,16 @@
                     </td>
 
                     <td>
-                        <input
-                            class="new-worker__coef"
-                            type="number"
-                            step="0.1"
-                            bind:value={newWorker.baseCoefficient}
-                        />
+                        {#if newWorker.role === "shibui"}
+                            <span class="no-coef">—</span>
+                        {:else}
+                            <input
+                                class="new-worker__coef"
+                                type="number"
+                                step="0.1"
+                                bind:value={newWorker.baseCoefficient}
+                            />
+                        {/if}
                     </td>
 
                     <td>
@@ -287,9 +323,117 @@
     {#if saveError}
         <p class="error">{saveError}</p>
     {/if}
+
+    {#if shibuiWorkers.length > 0}
+        <div class="shibui">
+            <div class="shibui-title">Shibui</div>
+            {#each shibuiWorkers as worker (worker._id)}
+                <div class="archive-row shibui-row">
+                    <span class="archive-name">{worker.name} {worker.surname}</span>
+                    <button
+                        class="action-button delete"
+                        aria-label="Archive worker"
+                        title="Archive"
+                        onclick={() => handleDeleteWorker(worker._id)}
+                    >
+                        <svg viewBox="0 0 24 24" fill="none">
+                            <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </button>
+                </div>
+            {/each}
+        </div>
+    {/if}
+
+    <button class="archive-toggle" onclick={toggleArchived}>
+        {showArchived ? "Hide archive" : "Show archive"}
+    </button>
+
+    {#if showArchived}
+        <div class="archive">
+            {#each archivedWorkers as worker (worker._id)}
+                <div class="archive-row">
+                    <span class="archive-name">{worker.name} {worker.surname}</span>
+                    <span class="role">{worker.role || "—"}</span>
+                    <button class="restore" onclick={() => handleRestoreWorker(worker._id)}>
+                        Restore
+                    </button>
+                </div>
+            {:else}
+                <div class="empty-state">Archive is empty</div>
+            {/each}
+        </div>
+    {/if}
 </div>
 
 <style>
+    .shibui {
+        margin-top: 24px;
+        border: 1px solid #ebebeb;
+        border-radius: 12px;
+        background: white;
+        padding: 8px 0;
+    }
+
+    .shibui-title {
+        padding: 6px 16px 8px;
+        font-weight: 600;
+        border-bottom: 1px solid #f0f0f0;
+    }
+
+    .shibui-row {
+        color: #222 !important;
+    }
+
+    .no-coef {
+        color: #aaa;
+    }
+
+    .archive-toggle {
+        display: block;
+        margin: 24px auto 0;
+        background: none;
+        border: none;
+        color: #888;
+        font-size: 13px;
+        cursor: pointer;
+        text-decoration: underline;
+    }
+
+    .archive {
+        margin-top: 12px;
+        border: 1px solid #ebebeb;
+        border-radius: 12px;
+        background: #fafafa;
+        padding: 8px 0;
+    }
+
+    .archive-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 16px;
+        color: #888;
+    }
+
+    .archive-name {
+        flex: 1;
+    }
+
+    .restore {
+        border: 1px solid #d1d5db;
+        background: white;
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
+    .restore:hover {
+        border-color: #93c5fd;
+        color: #1d4ed8;
+    }
+
     .staff {
         margin: 0 auto;
         width: fit-content;

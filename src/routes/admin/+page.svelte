@@ -3,6 +3,7 @@ import calculatorIcon from "$lib/assets/calculator.png";
 import cateringOrdersIcon from "$lib/assets/catering-online-orders.png";
 import cateringDishes from "$lib/assets/catering-dishes.png";
 import staff from "$lib/assets/staff.png";
+import scheduleIcon from "$lib/assets/calendar.png";
 </script>
 
 <nav class="admin-nav">
@@ -13,6 +14,10 @@ import staff from "$lib/assets/staff.png";
     <a href="/admin/staff">
         <span>Staff</span>
         <img src={staff} alt="staff" class="icon" />
+    </a>
+    <a href="/admin/schedule">
+        <span>Schedule</span>
+        <img src={scheduleIcon} alt="schedule" class="icon" />
     </a>
     <a href="/admin/catering/orders">
         <span>Catering Orders</span>

@@ -10,7 +10,7 @@
 
     injectAnalytics({ mode: dev ? 'development' : 'production' });
 
-    import { workersState, getWorkers } from "$lib/stores/workers.svelte";
+    import { workersState, getWorkers, isTipsWorker } from "$lib/stores/workers.svelte";
 
     type Slot = {
         key: string;
@@ -113,8 +113,8 @@
     </div>
 
     <TipsPeriodCard bind:periods bind:totalTips bind:transportFund />
-    <WorkerPicker workers={workersState.workers} bind:selectedWorkers />
-    <TimeSlotAssigner workers={workersState.workers} {periods} {selectedWorkers} bind:slots />
+    <WorkerPicker workers={workersState.workers.filter(isTipsWorker)} bind:selectedWorkers />
+    <TimeSlotAssigner workers={workersState.workers.filter(isTipsWorker)} {periods} {selectedWorkers} bind:slots />
 
     {#if slots.length !== 0}
         <button
