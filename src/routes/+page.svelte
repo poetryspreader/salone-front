@@ -12,7 +12,9 @@
 
 <style>
     .home {
-        margin: 40px 0;
+        margin: 40px auto;
+        padding: 0 20px;
+        max-width: 550px
     }
     .home-title {
         font-weight: bold;
