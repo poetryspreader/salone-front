@@ -4,7 +4,7 @@
     import type { Worker } from "$lib/stores/workers.svelte";
     import { token } from "$lib/stores/auth";
     import { PUBLIC_API_URL } from '$env/static/public';
-    import CoefficientControl from "$lib/components/CoefficientControl.svelte";
+    import CoefficientControl from "$lib/components/coefficientControl.svelte";
 
     $effect(() => {
         if ($token) {
