@@ -8,13 +8,28 @@ export type Worker = {
     role: string
     baseCoefficient: number;
     active?: boolean;
+    scheduling?: WorkerScheduling;
+    scheduleOrder?: number; // позиция внутри блока графика
+};
+
+// настройки сотрудника для генератора графика (часы в 24ч)
+export type WorkerScheduling = {
+    manualOnly?: boolean; // генератор не ставит, только вручную
+    isManager?: boolean;
+    canOpen?: boolean;
+    canBeSenior?: boolean;
+    maxInRow?: number;
+    rhythm?: "3-2" | "4-2" | "5-2";
+    prefer?: "any" | "morning" | "evening";
+    allowedByWeekday?: Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", number[]>>;
 };
 
 // роли, которые не участвуют в общих чаевых и не показываются в Staff
 export const NON_TIPS_ROLES = ["shibui"];
 
 export function isTipsWorker(worker: Worker) {
-    return !NON_TIPS_ROLES.includes(worker.role);
+    const role = (worker.role ?? "").toLowerCase().replace(/[-_]+/g, " ").trim();
+    return !NON_TIPS_ROLES.includes(role);
 }
 
 export const workersState = $state({
@@ -136,4 +151,17 @@ export async function restoreWorker(
 
     workersState.archived = workersState.archived.filter(w => w._id !== workerId);
     workersState.addWorker(restored);
+}
+
+// порядок в графике: ids одного блока сверху вниз
+export async function reorderWorkers(ids: string[], token: string) {
+    await apiRequest("/api/workers/order", token, {
+        method: "PUT",
+        body: JSON.stringify({ ids })
+    });
+
+    const order = new Map(ids.map((id, index) => [id, (index + 1) * 10]));
+    const apply = (w: Worker) => (order.has(w._id) ? { ...w, scheduleOrder: order.get(w._id) } : w);
+    workersState.workers = workersState.workers.map(apply);
+    workersState.archived = workersState.archived.map(apply);
 }
