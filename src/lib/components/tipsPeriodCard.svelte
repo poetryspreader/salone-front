@@ -7,11 +7,13 @@
     let {
         periods = $bindable(),
         totalTips = $bindable(),
-        transportFund = $bindable()
+        transportFund = $bindable(),
+        title = ""
     }: {
         periods: TipRow[],
         totalTips: string;
         transportFund: number;
+        title?: string; // например "Tips for 9.12" при переходе из графика
     } = $props();
 
     periods = [{ till: '', amount: '' }];
@@ -43,8 +45,12 @@
 </script>
 
 <div class="header">
-    <h2>Tips by period</h2>
-    <p>Enter cumulative tips by time</p>
+    {#if title}
+        <h2>{title}</h2>
+    {:else}
+        <h2>Tips by period</h2>
+        <p>Enter cumulative tips by time</p>
+    {/if}
 </div>
 
 

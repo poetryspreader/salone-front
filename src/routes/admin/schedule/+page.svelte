@@ -1,5 +1,6 @@
 <script lang="ts">
     import { token } from "$lib/stores/auth";
+    import { goto } from "$app/navigation";
     import { workersState, getWorkers, getArchivedWorkers, reorderWorkers } from "$lib/stores/workers.svelte";
     import type { Worker } from "$lib/stores/workers.svelte";
     import { scheduleState, loadSchedule } from "$lib/stores/schedule.svelte";
@@ -164,8 +165,32 @@
         else editingCell = { worker, date, section };
     }
 
-    function onDayClick(date: string) {
-        if (editMode) editingDay = date;
+    // нажатие на дату — меню инструментов дня под ней
+    let dayMenu = $state<{ date: string; x: number; y: number } | null>(null);
+    const MENU_WIDTH = 190;
+
+    function onDayClick(date: string, event: MouseEvent) {
+        if (dayMenu?.date === date) {
+            dayMenu = null;
+            return;
+        }
+        const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        const x = Math.max(8, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 8));
+        dayMenu = { date, x, y: rect.bottom + 4 };
+    }
+
+    function closeDayMenu() {
+        dayMenu = null;
+    }
+
+    function countTips(date: string) {
+        closeDayMenu();
+        goto(`/admin/tips?date=${date}`);
+    }
+
+    function editDay(date: string) {
+        closeDayMenu();
+        editingDay = date;
     }
 
     function toggleEdit() {
@@ -258,6 +283,8 @@
         return counts;
     });
 </script>
+
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") closeDayMenu(); }} onresize={closeDayMenu} />
 
 {#if !$token}
     <p class="hint">Log in to see the schedule.</p>
@@ -352,7 +379,7 @@
         <p class="error">{scheduleState.error}</p>
     {/if}
 
-    <div class="table-wrap">
+    <div class="table-wrap" onscroll={closeDayMenu}>
         <table class="schedule">
             <thead>
                 <tr>
@@ -363,9 +390,10 @@
                             class:gm-day={dayInfo?.gmAdmin}
                             class:closed-day={dayInfo?.closed}
                             class:today-col={day === today}
-                            class:clickable={editMode}
-                            title={[dayInfo?.label, dayInfo?.gmAdmin && "General manager is the admin", dayInfo?.holiday && "Public holiday", dayInfo?.businessBreakfast && "Business breakfast"].filter(Boolean).join(" · ")}
-                            onclick={() => onDayClick(day)}
+                            class:clickable={true}
+                            title={[dayInfo?.label, dayInfo?.gmAdmin && "General manager is the admin", dayInfo?.holiday && "Public holiday", dayInfo?.businessBreakfast && "Business breakfast", "tap for day tools"].filter(Boolean).join(" · ")}
+                            class:menu-open={dayMenu?.date === day}
+                            onclick={(e) => onDayClick(day, e)}
                         >
                             <div class="day-num" class:holiday={dayInfo?.holiday}>{Number(day.slice(8))}</div>
                             <div class="day-week">{weekday(day)}</div>
@@ -445,6 +473,24 @@
         />
     {/if}
 
+    {#if dayMenu}
+        {@const menu = dayMenu}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="day-menu-backdrop" onclick={closeDayMenu}></div>
+        <div class="day-menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px" style:width="{MENU_WIDTH}px">
+            <div class="day-menu__title">{weekday(menu.date)} {Number(menu.date.slice(8))}.{Number(menu.date.slice(5, 7))}</div>
+            <button role="menuitem" onclick={() => countTips(menu.date)}>
+                <span class="day-menu__icon">€</span> Count tips
+            </button>
+            {#if editMode}
+                <button role="menuitem" onclick={() => editDay(menu.date)}>
+                    <span class="day-menu__icon">✎</span> Edit day
+                </button>
+            {/if}
+        </div>
+    {/if}
+
     {#if editingDay}
         <DayEditor
             date={editingDay}
@@ -461,6 +507,7 @@
         <span><i class="legend-generated">10</i>generated</span>
         <span><b class="legend-holiday">12</b>public holiday</span>
         <span><b class="legend-bb">BB</b>business breakfast</span>
+        <span class="legend-hint">tap a date for day tools (count tips, edit the day)</span>
     </div>
 </div>
 {/if}
@@ -703,6 +750,63 @@
         width: 14px;
         height: 14px;
         border: 1px solid #9ca3af;
+    }
+
+    th.menu-open {
+        box-shadow: inset 0 0 0 2px #2563eb;
+    }
+
+    .day-menu-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+    }
+
+    .day-menu {
+        position: fixed;
+        z-index: 41;
+        background: white;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+        padding: 6px;
+        font-family: "Roboto", sans-serif;
+    }
+
+    .day-menu__title {
+        font-size: 12px;
+        color: #6b7280;
+        padding: 4px 8px 6px;
+    }
+
+    .day-menu button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        border: none;
+        background: none;
+        padding: 8px;
+        border-radius: 6px;
+        font-size: 14px;
+        text-align: left;
+        cursor: pointer;
+        color: #111827;
+    }
+
+    .day-menu button:hover {
+        background: #eff6ff;
+        color: #1d4ed8;
+    }
+
+    .day-menu__icon {
+        width: 18px;
+        text-align: center;
+        color: #6b7280;
+    }
+
+    .legend-hint {
+        color: #9ca3af;
     }
 
     .legend-holiday {

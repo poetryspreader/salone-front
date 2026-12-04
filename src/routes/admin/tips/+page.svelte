@@ -11,6 +11,10 @@
     injectAnalytics({ mode: dev ? 'development' : 'production' });
 
     import { workersState, getWorkers, isTipsWorker } from "$lib/stores/workers.svelte";
+    import { page } from "$app/state";
+    import { apiRequest } from "$lib/utils/api";
+    import { SCHEDULE_SECTIONS, hasRole } from "$lib/schedule/sections";
+    import type { ScheduleEntry } from "$lib/stores/schedule.svelte";
 
     type Slot = {
         key: string;
@@ -37,7 +41,7 @@
     };
 
     // let workers = $state<Worker[]>([]);
-    let selectedWorkers = $state([]);
+    let selectedWorkers = $state<{ worker: string; baseCoefficient: number; shiftStart: number }[]>([]);
     let periods = $state([]);
     let totalTips = $state();
     let transportFund = $state();
@@ -98,6 +102,66 @@
         return workersState.workers.find((w) => w._id === workerId);
     }
 
+    // --- переход из графика: /admin/tips?date=2026-12-16 ---
+    // подставляем всех, у кого в этот день смена в зале, со временем прихода
+    const TIPS_SECTIONS = ["managers", "waiters", "runners"];
+    const tipsRoles = SCHEDULE_SECTIONS.filter((s) => TIPS_SECTIONS.includes(s.id)).flatMap((s) => s.roles);
+    const scheduleDate = $derived(page.url.searchParams.get("date"));
+    // "9.12"
+    const scheduleDateLabel = $derived(
+        scheduleDate && /^\d{4}-\d{2}-\d{2}$/.test(scheduleDate)
+            ? `${Number(scheduleDate.slice(8))}.${Number(scheduleDate.slice(5, 7))}`
+            : scheduleDate ?? ""
+    );
+
+    let prefillStatus = $state("");
+    let prefillOk = $state(false);
+    let prefilledFor = "";
+
+    $effect(() => {
+        const date = scheduleDate;
+        if (!date || !$token || !workersState.loaded || prefilledFor === date) return;
+        prefilledFor = date;
+        prefillFromSchedule(date, $token);
+    });
+
+    async function prefillFromSchedule(date: string, authToken: string) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            prefillStatus = "wrong date in the link";
+            return;
+        }
+
+        prefillStatus = "loading…";
+        prefillOk = false;
+        try {
+            const data = await apiRequest<{ entries: ScheduleEntry[] }>(
+                `/api/schedule?from=${date}&to=${date}`,
+                authToken
+            );
+            const byId = new Map(workersState.workers.map((w) => [w._id, w]));
+
+            // только смены (без выходных и отметок вроде C, SH), только зал
+            selectedWorkers = data.entries
+                .filter((e) => e.kind === "shift" && e.start !== undefined)
+                .map((e) => ({ e, w: byId.get(e.worker) }))
+                .filter(({ w }) => w && isTipsWorker(w) && hasRole(w, tipsRoles))
+                .sort((a, b) => (a.e.start ?? 0) - (b.e.start ?? 0))
+                .map(({ e, w }) => ({
+                    worker: w!._id,
+                    baseCoefficient: w!.baseCoefficient,
+                    shiftStart: e.start!
+                }));
+
+            prefillOk = selectedWorkers.length > 0;
+            prefillStatus = prefillOk
+                ? `${selectedWorkers.length} people added from the schedule`
+                : "no hall shifts in the schedule";
+        } catch (error) {
+            console.error(error);
+            prefillStatus = "couldn't load the schedule";
+        }
+    }
+
 </script>
 <div class="tips">
     <div class="updates-card">
@@ -106,13 +170,29 @@
         </div>
 
         <ul class="updates-list">
-            <li>Деньги на развоз теперь рассчитываются процентуально от каждого периода,</li>
-            <li>итоговые чаевые по каждому сотруднику теперь округляются до ближайшего числа, кратного 5,</li>
-            <li>добавлена общая сумма всех остатков от округлений.</li>
+            <li>Добавлен нейрографик: его можно сгенерировать автоматически, а также создавать и редактировать вручную.</li>
+            <li>Если в графике нажать на дату, все, кто работал в этот день, сразу переносятся в калькулятор чаевых.</li>
         </ul>
     </div>
 
-    <TipsPeriodCard bind:periods bind:totalTips bind:transportFund />
+    {#if scheduleDate}
+        <div class="from-schedule">
+            <a class="from-schedule__back" href="/admin/schedule">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                back to the schedule
+            </a>
+            {#if prefillStatus}
+                <span class="from-schedule__status" class:ok={prefillOk}>
+                    {#if prefillOk}
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
+                    {/if}
+                    {prefillStatus}
+                </span>
+            {/if}
+        </div>
+    {/if}
+
+    <TipsPeriodCard bind:periods bind:totalTips bind:transportFund title={scheduleDate ? `Tips for ${scheduleDateLabel}` : ""} />
     <WorkerPicker workers={workersState.workers.filter(isTipsWorker)} bind:selectedWorkers />
     <TimeSlotAssigner workers={workersState.workers.filter(isTipsWorker)} {periods} {selectedWorkers} bind:slots />
 
@@ -226,13 +306,65 @@
 </div>
 
 <style>
+    .from-schedule {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        /* блок с обновлениями сверху даёт 40px — подтягиваем кнопку ближе к нему */
+        margin-top: -16px;
+        margin-bottom: 32px;
+        font-size: 14px;
+    }
+
+    .from-schedule__back {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 30px;
+        padding: 0 12px 0 8px;
+        border-radius: 999px;
+        border: 1px solid #e5e7eb;
+        background: #f8fafc;
+        color: #374151;
+        font-size: 13px;
+        text-decoration: none;
+    }
+
+    .from-schedule__back:hover {
+        border-color: #93c5fd;
+        color: #1d4ed8;
+    }
+
+    .from-schedule__back svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    .from-schedule__status {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 13px;
+        color: #9ca3af;
+    }
+
+    .from-schedule__status.ok {
+        color: #047857;
+    }
+
+    .from-schedule__status svg {
+        width: 14px;
+        height: 14px;
+    }
+
     .tips {
         max-width: 550px;
         margin: 0 auto;
     }
     .updates-card {
-        background: #fee2e2; /* светло-красный фон */
-        border: 1px solid #fecaca;
+        background: #eff6ff; /* светло-синий фон */
+        border: 1px solid #bfdbfe;
         border-radius: 12px;
         padding: 16px;
         margin-bottom: 40px;
@@ -244,7 +376,7 @@
     }
 
     .updates-badge {
-        background: #ef4444;
+        background: #2563eb;
         color: white;
         padding: 4px 10px;
         border-radius: 999px;
@@ -255,7 +387,7 @@
     .updates-list {
         margin: 8px 0 12px 0;
         padding-left: 18px;
-        color: #7f1d1d;
+        color: #1e3a8a;
     }
 
     .updates-list li {
