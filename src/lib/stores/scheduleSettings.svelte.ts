@@ -3,7 +3,7 @@ import { apiRequest } from "$lib/utils/api";
 // Настройки генератора графика: нормы по типам дней и общие правила.
 
 export type DayType = "weekday" | "friday" | "saturday" | "sunday" | "holiday" | "businessBreakfast";
-export type SlotGroup = "opener" | "manager" | "waiter" | "runner";
+export type SlotGroup = "opener" | "admin" | "manager" | "waiter" | "runner";
 
 export type NormSlot = { group: SlotGroup; start: number; count: number };
 
@@ -19,9 +19,7 @@ export type ScheduleRules = {
     daysOffAfterSeries: number;
     noMorningAfterClosing: boolean;
     openerRestPrevDay: boolean;
-    morningEndsAt: number;
-    managerAfterWaiterOpener: number;
-    managerAfterSeniorOpener: number;
+    adminTo: number;
     fridaySaturdayClosers: string[];
     fridaySaturdayCloserStart: number;
 };
@@ -37,6 +35,7 @@ export const DAY_TYPE_LABELS: Record<DayType, string> = {
 
 export const GROUP_LABELS: Record<SlotGroup, string> = {
     opener: "opener",
+    admin: "admin",
     manager: "manager",
     waiter: "waiter",
     runner: "runner"

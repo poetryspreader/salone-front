@@ -70,19 +70,23 @@
             <span>Opener doesn't work from 13:00 or 18:00 the day before</span>
         </label>
 
-        <div class="group-title">Times</div>
+        <div class="group-title">Admin</div>
+        <p class="note">
+            An admin is a manager or a senior waiter (yellow) instead of a manager.
+            The admin must arrive any time from opening till the hour below.
+            If the admin works a morning shift (leaves at 18:00), a second admin takes over in the evening.
+            The generator itself tries to put one admin as late as possible (12, 11, 10) so they stay till closing.
+        </p>
         <label class="row">
-            <span>Morning (opener) shift ends at</span>
-            <input type="number" min="0" max="24" bind:value={draft.morningEndsAt} />
-            <span class="muted">{formatHour(draft.morningEndsAt)}</span>
-        </label>
-        <label class="row">
-            <span>Manager of the day comes at <small>(one manager, till closing)</small></span>
-            <input type="number" min="0" max="23" bind:value={draft.managerAfterWaiterOpener} />
-            <span class="muted">{formatHour(draft.managerAfterWaiterOpener)}</span>
+            <span>Admin arrives no later than</span>
+            <input type="number" min="0" max="23" bind:value={draft.adminTo} />
+            <span class="muted">{formatHour(draft.adminTo)}</span>
         </label>
 
-        <div class="group-title">Friday and Saturday — manager of the day</div>
+        <div class="group-title">Friday and Saturday — admin</div>
+        <p class="note">
+            Ideally a manager. The ticked managers go first; then any manager; a senior only if no manager can work.
+        </p>
         <label class="row">
             <span>Starts at</span>
             <input type="number" min="0" max="23" bind:value={draft.fridaySaturdayCloserStart} />
@@ -148,9 +152,10 @@
         font-size: 14px;
     }
 
-    .row small {
-        color: #9ca3af;
+    .note {
         font-size: 12px;
+        color: #6b7280;
+        margin: 0 0 6px;
     }
 
     .muted {

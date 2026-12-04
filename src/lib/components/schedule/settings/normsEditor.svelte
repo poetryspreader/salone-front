@@ -81,7 +81,9 @@
 {#if draft}
     {#if current?.isDefault}<div class="badge">default</div>{/if}
     <p class="hint">
-        Who comes at what time ("opener" — a waiter or a manager who opens). The generator adds evening people at 18:00 until the evening numbers below are reached.
+        Each row: at what time, who, and how many people come.<br />
+        <b>opener</b> — the person who opens (a waiter or a manager).<br />
+        Waiters for the evening are added at 18:00 until the numbers at the bottom are reached.
     </p>
 
     <table class="slots">
@@ -160,6 +162,12 @@
         color: #6b7280;
         margin: 0 0 10px;
         padding-left: 15px;
+        line-height: 1.5;
+    }
+
+    .hint b {
+        color: #374151;
+        font-weight: 500;
     }
 
     .badge {
