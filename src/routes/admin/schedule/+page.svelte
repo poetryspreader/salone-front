@@ -14,6 +14,8 @@
     import { MORNING_HOURS, EVENING_HOURS } from "$lib/schedule/presets";
     import CellEditor from "$lib/components/schedule/cellEditor.svelte";
     import DayEditor from "$lib/components/schedule/dayEditor.svelte";
+    import { listTipsDays, setTipsPaid } from "$lib/stores/tipsHistory.svelte";
+    import type { TipsDaySummary } from "$lib/stores/tipsHistory.svelte";
 
     const today = todayKey();
     let period = $state(periodFor(today));
@@ -39,9 +41,72 @@
     let dayMap = $derived(new Map(scheduleState.days.map((d) => [d.date, d])));
     let markMap = $derived(new Map(scheduleState.marks.map((m) => [m._id, m])));
 
-    // архивные показываем, только если у них есть записи в этом периоде
+    // ---------- режим "Tips": та же сетка, в клетках чаевые к выдаче ----------
+    let viewMode = $state<"schedule" | "tips">("schedule");
+    let tipsDays = $state<TipsDaySummary[]>([]);
+    let tipsStatus = $state("");
+
+    // чаевые периода грузим всегда: по ним меню даты знает, посчитан ли день
+    let lastTipsRequest = 0;
+    $effect(() => {
+        const p = period;
+        if (!$token) return;
+        const id = ++lastTipsRequest;
+        listTipsDays(p.from, p.to, $token)
+            .then((result) => { if (id === lastTipsRequest) tipsDays = result; })
+            .catch((error) => { console.error(error); if (id === lastTipsRequest) tipsDays = []; });
+    });
+
+    const savedTipDates = $derived(new Set(tipsDays.map((d) => d.date)));
+    // worker|date → { final, paidOut }
+    const tipsMap = $derived(new Map(
+        tipsDays.flatMap((d) => d.people.map((p) => [`${p.worker}|${d.date}`, { final: p.final, paidOut: p.paidOut }] as const))
+    ));
+    // Σ за период и сколько ещё не забрал
+    const tipsTotals = $derived.by(() => {
+        const totals = new Map<string, { total: number; unpaid: number }>();
+        for (const d of tipsDays) {
+            for (const p of d.people) {
+                const t = totals.get(p.worker) ?? { total: 0, unpaid: 0 };
+                t.total += p.final;
+                if (!p.paidOut) t.unpaid += p.final;
+                totals.set(p.worker, t);
+            }
+        }
+        return totals;
+    });
+    const moneyShort = (n: number) => (Math.round(n * 100) / 100).toString();
+
+    // Edit в режиме Tips: клик по числу — "забрал / не забрал"
+    async function togglePaid(workerId: string, date: string) {
+        const day = tipsDays.find((d) => d.date === date);
+        const person = day?.people.find((p) => p.worker === workerId);
+        if (!day || !person || !$token) return;
+
+        const next = !person.paidOut;
+        person.paidOut = next; // сразу на экране
+        tipsStatus = "saving…";
+        try {
+            await setTipsPaid(date, workerId, next, $token);
+            tipsStatus = "saved";
+        } catch (error) {
+            console.error(error);
+            person.paidOut = !next; // вернуть как было
+            tipsStatus = "Couldn't save. Try again.";
+        }
+    }
+
+    function viewTips(date: string) {
+        closeDayMenu();
+        goto(`/admin/tips/history?date=${date}`);
+    }
+
+    // архивные показываем, только если у них есть записи (смены или чаевые) в этом периоде
     let workersInPeriod = $derived.by(() => {
-        const withEntries = new Set(scheduleState.entries.map((e) => e.worker));
+        const withEntries = new Set([
+            ...scheduleState.entries.map((e) => e.worker),
+            ...tipsDays.flatMap((d) => d.people.map((p) => p.worker))
+        ]);
         const archived = workersState.archived.filter((w) => withEntries.has(w._id));
         return [...workersState.workers, ...archived];
     });
@@ -161,6 +226,10 @@
 
     function onCellClick(worker: Worker, date: string, section: ScheduleSection) {
         if (!editMode) return;
+        if (viewMode === "tips") {
+            if (tipsMap.has(`${worker._id}|${date}`)) togglePaid(worker._id, date);
+            return;
+        }
         if (brush) applyBrush(worker, date);
         else editingCell = { worker, date, section };
     }
@@ -300,11 +369,17 @@
         {#if scheduleState.loading}
             <span class="status">loading…</span>
         {/if}
+        <div class="mode-toggle" role="tablist">
+            <button role="tab" class:on={viewMode === "schedule"} onclick={() => viewMode = "schedule"}>Schedule</button>
+            <button role="tab" class:on={viewMode === "tips"} onclick={() => viewMode = "tips"}>Tips</button>
+        </div>
         <a class="settings-link" href="/admin/schedule/settings">Settings</a>
         <button class="edit-toggle" class:on={editMode} onclick={toggleEdit}>
             {editMode ? "Done" : "Edit"}
         </button>
-        {#if editMode}
+        {#if editMode && viewMode === "tips"}
+            {#if tipsStatus}<span class="status" class:error-text={tipsStatus.startsWith("Couldn't")}>{tipsStatus}</span>{/if}
+        {:else if editMode}
             {#if scheduleState.saving > 0}
                 <span class="status">saving…</span>
             {:else if scheduleState.saveError}
@@ -315,7 +390,11 @@
         {/if}
     </div>
 
-    {#if editMode}
+    {#if editMode && viewMode === "tips"}
+        <div class="tips-edit-hint">Tap an amount to mark it as paid out — tap again to undo.</div>
+    {/if}
+
+    {#if editMode && viewMode === "schedule"}
         <div class="generator">
             <button class="gen-button" disabled={generating} onclick={runGenerate}>
                 {generating ? "Working…" : "Generate"}
@@ -393,6 +472,8 @@
                             class:clickable={true}
                             title={[dayInfo?.label, dayInfo?.gmAdmin && "General manager is the admin", dayInfo?.holiday && "Public holiday", dayInfo?.businessBreakfast && "Business breakfast", "tap for day tools"].filter(Boolean).join(" · ")}
                             class:menu-open={dayMenu?.date === day}
+                            class:tips-saved={viewMode === "tips" && savedTipDates.has(day)}
+                            class:tips-missing={viewMode === "tips" && !savedTipDates.has(day)}
                             onclick={(e) => onDayClick(day, e)}
                         >
                             <div class="day-num" class:holiday={dayInfo?.holiday}>{Number(day.slice(8))}</div>
@@ -402,10 +483,15 @@
                             {/if}
                         </th>
                     {/each}
-                    <th class="sum-col" title="Working days in this period">Σ</th>
+                    {#if viewMode === "tips"}
+                        <th class="sum-col" title="Tips in this period / not paid out yet">Σ €</th>
+                    {:else}
+                        <th class="sum-col" title="Working days in this period">Σ</th>
+                    {/if}
                 </tr>
             </thead>
             <tbody>
+                {#if viewMode === "schedule"}
                 <tr class="opens-row">
                     <td class="name-col">opens alone</td>
                     {#each days as day (day)}
@@ -414,6 +500,7 @@
                     {/each}
                     <td class="sum-col"></td>
                 </tr>
+                {/if}
                 {#each sections as section (section.id)}
                     {#if section.title}
                         <tr class="dept-row">
@@ -434,6 +521,20 @@
                             </td>
                             {#each days as day (day)}
                                 {@const entry = entryMap.get(`${worker._id}|${day}`)}
+                                {#if viewMode === "tips"}
+                                    {@const tip = tipsMap.get(`${worker._id}|${day}`)}
+                                    <td
+                                        class="cell tip"
+                                        class:tip-unpaid={tip && !tip.paidOut}
+                                        class:tip-paid={tip?.paidOut}
+                                        class:today-col={day === today}
+                                        class:clickable={editMode && !!tip}
+                                        title={tip ? `${moneyShort(tip.final)} € · ${tip.paidOut ? "paid out" : "not paid out"}` : ""}
+                                        onclick={() => onCellClick(worker, day, section)}
+                                    >
+                                        {tip ? moneyShort(tip.final) : ""}
+                                    </td>
+                                {:else}
                                 <td
                                     class="cell"
                                     class:off={entry?.kind === "off"}
@@ -449,8 +550,19 @@
                                 >
                                     {cellLabel(entry, section.is24h)}
                                 </td>
+                                {/if}
                             {/each}
-                            <td class="sum-col">{shiftsCount.get(worker._id) ?? ""}</td>
+                            {#if viewMode === "tips"}
+                                {@const t = tipsTotals.get(worker._id)}
+                                <td class="sum-col tips-sum">
+                                    {#if t}
+                                        <div>{moneyShort(t.total)}</div>
+                                        {#if t.unpaid > 0}<div class="unpaid" title="Not paid out yet">{moneyShort(t.unpaid)}</div>{/if}
+                                    {/if}
+                                </td>
+                            {:else}
+                                <td class="sum-col">{shiftsCount.get(worker._id) ?? ""}</td>
+                            {/if}
                         </tr>
                     {/each}
                 {:else}
@@ -480,9 +592,15 @@
         <div class="day-menu-backdrop" onclick={closeDayMenu}></div>
         <div class="day-menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px" style:width="{MENU_WIDTH}px">
             <div class="day-menu__title">{weekday(menu.date)} {Number(menu.date.slice(8))}.{Number(menu.date.slice(5, 7))}</div>
-            <button role="menuitem" onclick={() => countTips(menu.date)}>
-                <span class="day-menu__icon">€</span> Count tips
-            </button>
+            {#if savedTipDates.has(menu.date)}
+                <button role="menuitem" onclick={() => viewTips(menu.date)}>
+                    <span class="day-menu__icon">👁</span> View tips
+                </button>
+            {:else}
+                <button role="menuitem" onclick={() => countTips(menu.date)}>
+                    <span class="day-menu__icon">€</span> Count tips
+                </button>
+            {/if}
             {#if editMode}
                 <button role="menuitem" onclick={() => editDay(menu.date)}>
                     <span class="day-menu__icon">✎</span> Edit day
@@ -499,6 +617,14 @@
         />
     {/if}
 
+    {#if viewMode === "tips"}
+    <div class="legend">
+        <span><i class="swatch tip-unpaid-swatch"></i>not paid out</span>
+        <span><i class="swatch tip-paid-swatch"></i>paid out</span>
+        <span><b class="legend-saved">12</b>day counted</span>
+        <span class="legend-hint">Σ € — total for the period, under it — not paid out yet</span>
+    </div>
+    {:else}
     <div class="legend">
         <span><i class="swatch opens-alone"></i>opens alone</span>
         <span><i class="swatch senior"></i>senior / admin</span>
@@ -509,6 +635,7 @@
         <span><b class="legend-bb">BB</b>business breakfast</span>
         <span class="legend-hint">tap a date for day tools (count tips, edit the day)</span>
     </div>
+    {/if}
 </div>
 {/if}
 
@@ -824,6 +951,88 @@
 
     .swatch.gm {
         background: #00e000;
+    }
+
+    .mode-toggle {
+        display: inline-flex;
+        border: 1px solid #e5e7eb;
+        border-radius: 999px;
+        padding: 2px;
+        background: #f8fafc;
+    }
+
+    .mode-toggle button {
+        border: none;
+        background: none;
+        border-radius: 999px;
+        padding: 4px 12px;
+        font-size: 13px;
+        cursor: pointer;
+        color: #6b7280;
+    }
+
+    .mode-toggle button.on {
+        background: #111827;
+        color: white;
+    }
+
+    .tips-edit-hint {
+        background: #f8fafc;
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        font-size: 13px;
+        color: #6b7280;
+    }
+
+    .cell.tip {
+        font-size: 12px;
+    }
+
+    td.tip-unpaid {
+        background: #bbf7d0 !important;
+        color: #065f46;
+        font-weight: 600;
+    }
+
+    td.tip-paid {
+        background: #e5e7eb !important;
+        color: #6b7280;
+    }
+
+    th.tips-missing .day-num,
+    th.tips-missing .day-week {
+        opacity: 0.4;
+    }
+
+    th.tips-saved {
+        box-shadow: inset 0 -3px 0 #10b981;
+    }
+
+    .tips-sum {
+        font-size: 12px;
+        line-height: 1.2;
+        padding: 2px 4px !important;
+    }
+
+    .tips-sum .unpaid {
+        color: #b45309;
+        font-size: 11px;
+    }
+
+    .tip-unpaid-swatch {
+        background: #bbf7d0;
+    }
+
+    .tip-paid-swatch {
+        background: #e5e7eb;
+    }
+
+    .legend-saved {
+        font-size: 12px;
+        box-shadow: inset 0 -3px 0 #10b981;
+        padding: 0 3px;
     }
 
     .settings-link {

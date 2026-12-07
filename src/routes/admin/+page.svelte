@@ -4,12 +4,17 @@ import cateringOrdersIcon from "$lib/assets/catering-online-orders.png";
 import cateringDishes from "$lib/assets/catering-dishes.png";
 import staff from "$lib/assets/staff.png";
 import scheduleIcon from "$lib/assets/calendar.png";
+import tipsHistoryIcon from "$lib/assets/tips.png";
 </script>
 
 <nav class="admin-nav">
     <a href="/admin/tips">
         <span>Tips Calculator</span>
         <img src={calculatorIcon} alt="tips calculator" class="icon" />
+    </a>
+    <a href="/admin/tips/history">
+        <span>Tips</span>
+        <img src={tipsHistoryIcon} alt="tips history" class="icon" />
     </a>
     <a href="/admin/staff">
         <span>Staff</span>

@@ -36,20 +36,21 @@
 
     type TotalPerWorker = {
         worker: string;
+        earned?: number;
         totalPayout: number;
-        freeBalance: number
     };
 
     // let workers = $state<Worker[]>([]);
     let selectedWorkers = $state<{ worker: string; baseCoefficient: number; shiftStart: number }[]>([]);
     let periods = $state([]);
     let totalTips = $state();
-    let transportFund = $state();
+    let transportFund = $state(); // пустой — сервер попросит ввести (0, если развоза нет)
     let slots = $state([]);
     let data = $state<Slot[]>([]);
     let meta = $state<Meta | null>(null);
     let totalPerWorker = $state<TotalPerWorker[]>([]);
     let isLoading = $state(false);
+    let tipsError = $state("");
 
     $effect(() => {
         if ($token) {
@@ -63,8 +64,10 @@
         await Promise.resolve();
 
         isLoading = true;
+        tipsError = "";
         try {
             if (!$token) {
+                tipsError = "Log in to calculate tips.";
                 return;
             }
             const res = await fetch(`${PUBLIC_API_URL}/api/tips`, {
@@ -83,7 +86,13 @@
             });
 
             if (!res.ok) {
-                throw new Error(`HTTP error: ${res.status}`);
+                // сервер объясняет, что не так с вводом (суммы, периоды, развоз)
+                const body = await res.json().catch(() => null);
+                tipsError = body?.message ?? `Couldn't calculate (error ${res.status}). Try again.`;
+                data = [];
+                totalPerWorker = [];
+                meta = null;
+                return;
             }
 
             const result = await res.json();
@@ -91,8 +100,14 @@
             totalPerWorker = result.totalPerWorker;
             meta = result.meta;
 
+            // сохраняться будет ровно этот расчёт; распределение остатка начинаем заново
+            calculatedInput = currentInput();
+            resetDistribution();
+            saveMessage = "";
+
         } catch (error) {
             console.error("Failed to send tips:", error);
+            tipsError = "Couldn't reach the server. Check the connection and try again — after a long pause the first try can be slow.";
         } finally {
             isLoading = false;
         }
@@ -102,12 +117,139 @@
         return workersState.workers.find((w) => w._id === workerId);
     }
 
+    // дата из ссылки графика: /admin/tips?date=2026-12-16
+    const scheduleDate = $derived(page.url.searchParams.get("date"));
+
+    // ================= сохранение дня =================
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const isDateKey = (v: string | null | undefined) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+    // дата: из графика — известна; из меню — выбирается вручную, без значения по умолчанию
+    let pickedDate = $state("");
+    const tipsDate = $derived(scheduleDate && isDateKey(scheduleDate) ? scheduleDate : pickedDate);
+    const tipsDateLabel = $derived(isDateKey(tipsDate) ? `${Number(tipsDate.slice(8))}.${Number(tipsDate.slice(5, 7))}` : "");
+
+    // сохранён ли уже этот день
+    let savedState = $state<"unknown" | "checking" | "free" | "saved">("unknown");
+    $effect(() => {
+        const date = tipsDate;
+        if (!$token || !isDateKey(date)) {
+            savedState = "unknown";
+            return;
+        }
+        checkSaved(date, $token);
+    });
+
+    let lastChecked = "";
+    async function checkSaved(date: string, authToken: string) {
+        lastChecked = date;
+        savedState = "checking";
+        try {
+            await apiRequest(`/api/tips/days/${date}`, authToken);
+            if (lastChecked === date) savedState = "saved";
+        } catch (error) {
+            if (lastChecked !== date) return;
+            savedState = String(error).includes("404") ? "free" : "unknown";
+        }
+    }
+
+    // распределение остатка: +5 / −5 людям, кухне, развозу
+    let extraWorkers = $state<Record<string, number>>({});
+    let extraKitchen = $state(0);
+    let extraTransport = $state(0);
+
+    function resetDistribution() {
+        extraWorkers = {};
+        extraKitchen = 0;
+        extraTransport = 0;
+    }
+
+    const leftover = $derived(meta ? round2(meta.totalFreeBalance) : 0);
+    const given = $derived(
+        Object.values(extraWorkers).reduce((s, v) => s + v, 0) + extraKitchen + extraTransport
+    );
+    const remaining = $derived(round2(leftover - given));
+
+    function addToWorker(id: string, step: 5 | -5) {
+        const current = extraWorkers[id] ?? 0;
+        if (step > 0 && remaining < 5) return;
+        if (step < 0 && current <= 0) return;
+        extraWorkers = { ...extraWorkers, [id]: current + step };
+    }
+    function addToKitchen(step: 5 | -5) {
+        if (step > 0 && remaining < 5) return;
+        if (step < 0 && extraKitchen <= 0) return;
+        extraKitchen += step;
+    }
+    function addToTransport(step: 5 | -5) {
+        if (step > 0 && remaining < 5) return;
+        if (step < 0 && extraTransport <= 0) return;
+        extraTransport += step;
+    }
+
+    // что посчитали; если после расчёта что-то поменяли — сохранять нельзя, пока не посчитаешь заново
+    let calculatedInput = $state("");
+    function currentInput() {
+        return JSON.stringify({ periods, totalTips, transportFund, slots });
+    }
+    const inputChanged = $derived(!!calculatedInput && calculatedInput !== currentInput());
+
+    let isSaving = $state(false);
+    let saveMessage = $state("");
+    let saveOk = $state(false);
+
+    // почему нельзя сохранить (первая причина) — показывается под кнопкой
+    const saveBlocker = $derived.by(() => {
+        if (!data.length || !meta) return "Calculate the tips first.";
+        if (inputChanged) return "Something changed after the calculation — calculate again.";
+        if (!isDateKey(tipsDate)) return "Choose the date first.";
+        if (savedState === "saved") return `Tips for ${tipsDateLabel} are already saved.`;
+        if (savedState === "checking") return "Checking the date…";
+        if (remaining >= 5) return `Distribute the remaining ${remaining.toFixed(2)} € first.`;
+        return "";
+    });
+
+    async function saveDay() {
+        if (saveBlocker || isSaving || !$token) return;
+        isSaving = true;
+        saveMessage = "";
+        try {
+            const body = {
+                ...JSON.parse(calculatedInput),
+                date: tipsDate,
+                distribution: { workers: extraWorkers, kitchen: extraKitchen, transport: extraTransport }
+            };
+            const res = await fetch(`${PUBLIC_API_URL}/api/tips/days`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${$token}` },
+                body: JSON.stringify(body)
+            });
+            const result = await res.json().catch(() => null);
+
+            if (!res.ok) {
+                saveOk = false;
+                saveMessage = result?.message ?? `Couldn't save (error ${res.status}).`;
+                if (res.status === 409) savedState = "saved";
+                return;
+            }
+
+            saveOk = true;
+            savedState = "saved";
+            saveMessage = `Tips for ${tipsDateLabel} are saved.`;
+        } catch (error) {
+            console.error(error);
+            saveOk = false;
+            saveMessage = "Couldn't reach the server. Try again.";
+        } finally {
+            isSaving = false;
+        }
+    }
+
     // --- переход из графика: /admin/tips?date=2026-12-16 ---
     // подставляем всех, у кого в этот день смена в зале, со временем прихода
     // кто из графика переносится в калькулятор чаевых: все блоки, кроме Shibui (у них свои чаевые)
     const TIPS_SECTIONS = ["managers", "sommelier", "waiters", "runners", "hostess", "bartenders"];
     const tipsRoles = SCHEDULE_SECTIONS.filter((s) => TIPS_SECTIONS.includes(s.id)).flatMap((s) => s.roles);
-    const scheduleDate = $derived(page.url.searchParams.get("date"));
     // "9.12"
     const scheduleDateLabel = $derived(
         scheduleDate && /^\d{4}-\d{2}-\d{2}$/.test(scheduleDate)
@@ -208,6 +350,25 @@
         </div>
     {/if}
 
+    {#if !scheduleDate}
+        <div class="tips-date">
+            <label>
+                <span>Date</span>
+                <input type="date" bind:value={pickedDate} />
+            </label>
+            {#if !pickedDate}
+                <span class="tips-date__hint">choose the day you are counting</span>
+            {/if}
+        </div>
+    {/if}
+
+    {#if savedState === "saved" && !saveOk}
+        <div class="already-saved">
+            Tips for {tipsDateLabel} are already saved —
+            <a href={`/admin/tips/history?date=${tipsDate}`}>view</a>
+        </div>
+    {/if}
+
     <TipsPeriodCard bind:periods bind:totalTips bind:transportFund title={scheduleDate ? `Tips for ${scheduleDateLabel}` : ""} />
     <WorkerPicker workers={workersState.workers.filter(isTipsWorker)} bind:selectedWorkers />
     <TimeSlotAssigner workers={workersState.workers.filter(isTipsWorker)} {periods} {selectedWorkers} bind:slots />
@@ -216,7 +377,7 @@
         <button
             type="button"
             class="submit-btn"
-            on:click={sendTips}
+            onclick={sendTips}
             disabled={isLoading}
             class:loading={isLoading}
         >
@@ -226,6 +387,10 @@
                 CALCULATE TIPS
             {/if}
         </button>
+    {/if}
+
+    {#if tipsError}
+        <div class="tips-error" role="alert">{tipsError}</div>
     {/if}
 
     {#if data.length > 0}
@@ -298,30 +463,248 @@
             <div class="workers-total">
                 <h3>Workers total payout:</h3>
 
+                <div class="leftover-bar" class:done={remaining < 5}>
+                    Leftover to distribute: <b>{remaining.toFixed(2)} €</b>
+                    <span class="leftover-bar__of">of {leftover.toFixed(2)} €</span>
+                    {#if remaining < 5 && remaining > 0}
+                        <span class="leftover-bar__note">— {remaining.toFixed(2)} € goes to transport</span>
+                    {/if}
+                </div>
+
                 {#each totalPerWorker as w}
+                    {@const extra = extraWorkers[w.worker] ?? 0}
                     <div class="worker-row">
                         <div class="name">
                             {getWorkerById(w.worker)?.name}
                             {getWorkerById(w.worker)?.surname}
                         </div>
-
+                        <div class="extra">
+                            <button aria-label="Minus 5" disabled={extra <= 0} onclick={() => addToWorker(w.worker, -5)}>−5</button>
+                            <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToWorker(w.worker, 5)}>+5</button>
+                        </div>
                         <div class="payout">
-                            {w.totalPayout}€
+                            {w.totalPayout + extra}€
+                            {#if extra > 0}<span class="plus">+{extra}</span>{/if}
                         </div>
                     </div>
                 {/each}
+
+                <div class="worker-row fund">
+                    <div class="name">Kitchen</div>
+                    <div class="extra">
+                        <button aria-label="Minus 5" disabled={extraKitchen <= 0} onclick={() => addToKitchen(-5)}>−5</button>
+                        <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToKitchen(5)}>+5</button>
+                    </div>
+                    <div class="payout">
+                        {round2((meta?.totalKitchenTips ?? 0) + extraKitchen).toFixed(2)}€
+                        {#if extraKitchen > 0}<span class="plus">+{extraKitchen}</span>{/if}
+                    </div>
+                </div>
+
+                <div class="worker-row fund">
+                    <div class="name">Transport</div>
+                    <div class="extra">
+                        <button aria-label="Minus 5" disabled={extraTransport <= 0} onclick={() => addToTransport(-5)}>−5</button>
+                        <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToTransport(5)}>+5</button>
+                    </div>
+                    <div class="payout">
+                        {round2((meta?.transportFund ?? 0) + extraTransport + (remaining < 5 ? remaining : 0)).toFixed(2)}€
+                        {#if extraTransport > 0}<span class="plus">+{extraTransport}</span>{/if}
+                    </div>
+                </div>
             </div>
         {/if}
-        {#if data.length > 0}
-            <div class="free-balance-card">
-                <div class="title">💰 Free balance</div>
-                <div class="value">{meta?.totalFreeBalance.toFixed(2)}</div>
-            </div>
-        {/if}
+
+        <div class="save-block">
+            <button
+                type="button"
+                class="save-btn"
+                disabled={!!saveBlocker || isSaving || saveOk}
+                onclick={saveDay}
+            >
+                {#if isSaving}
+                    SAVING...
+                {:else if saveOk}
+                    SAVED ✓
+                {:else}
+                    SAVE{tipsDateLabel ? ` TIPS FOR ${tipsDateLabel}` : ""}
+                {/if}
+            </button>
+
+            {#if saveMessage}
+                <div class="save-message" class:ok={saveOk}>
+                    {saveMessage}
+                    {#if saveOk}
+                        <a href={`/admin/tips/history?date=${tipsDate}`}>View in tips history</a>
+                    {/if}
+                </div>
+            {:else if saveBlocker && !saveOk}
+                <div class="save-hint">{saveBlocker}</div>
+            {/if}
+        </div>
     {/if}
 </div>
 
 <style>
+    .tips-date {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 20px;
+        font-size: 14px;
+    }
+
+    .tips-date label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+    }
+
+    .tips-date input {
+        height: 36px;
+        border: 1px solid #d1d5db;
+        border-radius: 10px;
+        padding: 0 10px;
+        font-size: 15px;
+    }
+
+    .tips-date__hint {
+        color: #b45309;
+        font-size: 13px;
+    }
+
+    .already-saved {
+        margin: -8px 0 20px;
+        padding: 8px 12px;
+        border: 1px solid #fde68a;
+        background: #fffbeb;
+        border-radius: 10px;
+        font-size: 14px;
+        color: #92400e;
+    }
+
+    .already-saved a {
+        color: #1d4ed8;
+    }
+
+    .leftover-bar {
+        margin: 6px 0 12px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: #fef3c7;
+        color: #92400e;
+        font-size: 14px;
+    }
+
+    .leftover-bar.done {
+        background: #ecfdf5;
+        color: #047857;
+    }
+
+    .leftover-bar__of,
+    .leftover-bar__note {
+        font-size: 12px;
+        opacity: 0.8;
+        margin-left: 4px;
+    }
+
+    .worker-row .extra {
+        display: flex;
+        gap: 4px;
+    }
+
+    .worker-row .extra button {
+        min-width: 36px;
+        height: 28px;
+        border: 1px solid #d1d5db;
+        background: white;
+        border-radius: 8px;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
+    .worker-row .extra button:hover:not(:disabled) {
+        border-color: #93c5fd;
+        color: #1d4ed8;
+    }
+
+    .worker-row .extra button:disabled {
+        opacity: 0.35;
+        cursor: default;
+    }
+
+    .worker-row .plus {
+        font-size: 11px;
+        color: #047857;
+        margin-left: 4px;
+    }
+
+    .worker-row.fund .name {
+        color: #6b7280;
+        font-style: italic;
+    }
+
+    .save-block {
+        margin: 30px auto 60px;
+        text-align: center;
+    }
+
+    .save-btn {
+        padding: 0 40px;
+        height: 48px;
+        border: none;
+        border-radius: 12px;
+        background: #047857;
+        color: white;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .save-btn:hover:not(:disabled) {
+        background: #065f46;
+    }
+
+    .save-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .save-hint {
+        margin-top: 8px;
+        font-size: 13px;
+        color: #6b7280;
+    }
+
+    .save-message {
+        margin-top: 8px;
+        font-size: 14px;
+        color: #b91c1c;
+    }
+
+    .save-message.ok {
+        color: #047857;
+    }
+
+    .save-message a {
+        margin-left: 6px;
+        color: #1d4ed8;
+    }
+
+    .tips-error {
+        margin: -30px auto 30px;
+        max-width: 480px;
+        padding: 10px 14px;
+        border: 1px solid #fecaca;
+        background: #fef2f2;
+        color: #b91c1c;
+        border-radius: 10px;
+        font-size: 14px;
+        text-align: center;
+    }
+
     .from-schedule {
         display: flex;
         align-items: center;
@@ -548,30 +931,8 @@
         font-weight: 700;
     }
 
-    .free-balance-card {
-        font-family: "Roboto", sans-serif;
-        width: 100%;
-        background: #e0f2fe;
-        border: 1px solid #bae6fd;
-        border-radius: 12px;
-        padding: 16px;
-        margin-top: 16px;
 
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
 
-    .free-balance-card .title {
-        color: #0369a1;
-        font-weight: 600;
-    }
-
-    .free-balance-card .value {
-        color: #075985;
-        font-size: 18px;
-        font-weight: bold;
-    }
 
     @media (max-width: 580px) {
         .tips {

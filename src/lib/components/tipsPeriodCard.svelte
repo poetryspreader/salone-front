@@ -12,7 +12,7 @@
     }: {
         periods: TipRow[],
         totalTips: string;
-        transportFund: number;
+        transportFund: number | undefined;
         title?: string; // например "Tips for 9.12" при переходе из графика
     } = $props();
 
@@ -119,7 +119,8 @@
             value={transportFund}
             oninput={(e) => {
                 const value = (e.currentTarget as HTMLInputElement).value;
-                transportFund = value === '' ? 0 : Number(value);
+                // стёрли поле — пусто (сервер попросит ввести; 0 нужно ввести явно)
+                transportFund = value === '' ? undefined : Number(value);
             }}
         />
     </div>
