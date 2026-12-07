@@ -104,7 +104,8 @@
 
     // --- переход из графика: /admin/tips?date=2026-12-16 ---
     // подставляем всех, у кого в этот день смена в зале, со временем прихода
-    const TIPS_SECTIONS = ["managers", "waiters", "runners"];
+    // кто из графика переносится в калькулятор чаевых: все блоки, кроме Shibui (у них свои чаевые)
+    const TIPS_SECTIONS = ["managers", "sommelier", "waiters", "runners", "hostess", "bartenders"];
     const tipsRoles = SCHEDULE_SECTIONS.filter((s) => TIPS_SECTIONS.includes(s.id)).flatMap((s) => s.roles);
     const scheduleDate = $derived(page.url.searchParams.get("date"));
     // "9.12"
@@ -153,9 +154,24 @@
                 }));
 
             prefillOk = selectedWorkers.length > 0;
+
+            // разбивка по блокам графика: "4 waiters, 2 runners, 1 hostess, 1 managers"
+            const counts = SCHEDULE_SECTIONS
+                .filter((section) => TIPS_SECTIONS.includes(section.id))
+                .map((section) => ({
+                    title: (section.title ?? "managers").toLowerCase(),
+                    n: selectedWorkers.filter((sw) => {
+                        const w = byId.get(sw.worker);
+                        return w && hasRole(w, section.roles);
+                    }).length
+                }))
+                .filter((c) => c.n > 0)
+                .map((c) => `${c.n} ${c.title}`)
+                .join(", ");
+
             prefillStatus = prefillOk
-                ? `${selectedWorkers.length} people added from the schedule`
-                : "no hall shifts in the schedule";
+                ? `${selectedWorkers.length} people added from the schedule (${counts})`
+                : "no shifts in the schedule for this day";
         } catch (error) {
             console.error(error);
             prefillStatus = "couldn't load the schedule";

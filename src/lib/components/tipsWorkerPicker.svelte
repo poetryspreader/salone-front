@@ -359,12 +359,15 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    /* ширина списка — по самому длинному имени, по центру */
+    width: fit-content;
+    margin: 0 auto;
     .selected-workers_item {
         display: grid;
-        grid-template-columns: 1fr 90px 40px;
-        gap: 8px;
+        grid-template-columns: 1fr 70px 40px;
+        gap: 15px;
         align-items: center;
-        padding: 12px 20px;
+        padding: 5px 20px;
         border: 1px solid #eee;
         border-radius: 12px;
         background: #fff;
@@ -372,7 +375,7 @@
             font-weight: 600;
         }
         .time {
-            height: 40px;
+            height: 30px;
             border-radius: 10px;
             border: 1px solid #ccc;
             padding: 0 10px;
