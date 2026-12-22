@@ -11,6 +11,9 @@
     const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
     const isDateKey = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
     const money = (n: number | undefined | null) => (n ?? 0).toFixed(2).replace(/\.00$/, "");
+    // +10 from leftover / −5 to leftover
+    const leftoverNote = (n: number | undefined | null) =>
+        !n ? "" : n > 0 ? ` + ${n} from leftover` : ` − ${-n} to leftover`;
 
     const today = todayKey();
     const linkDate = untrack(() => page.url.searchParams.get("date"));
@@ -267,7 +270,7 @@
                         {#each full.people as p}
                             <div class="slot__row">
                                 <span>{p.name}</span>
-                                <span class="muted">earned {money(p.earned)} → {money(p.rounded)}{p.fromLeftover ? ` + ${p.fromLeftover} from leftover` : ""}</span>
+                                <span class="muted">earned {money(p.earned)} → {money(p.rounded)}{leftoverNote(p.fromLeftover)}</span>
                                 <span><b>{money(p.final)}</b></span>
                             </div>
                         {/each}
@@ -275,12 +278,12 @@
                         <div class="more__title">Kitchen and transport</div>
                         <div class="slot__row">
                             <span>Kitchen</span>
-                            <span class="muted">10% {money(full.kitchen.base)}{full.kitchen.fromLeftover ? ` + ${full.kitchen.fromLeftover} from leftover` : ""}</span>
+                            <span class="muted">10% {money(full.kitchen.base)}{leftoverNote(full.kitchen.fromLeftover)}</span>
                             <span><b>{money(full.kitchen.total)}</b></span>
                         </div>
                         <div class="slot__row">
                             <span>Transport</span>
-                            <span class="muted">entered {money(full.transport.entered)}{full.transport.fromLeftover ? ` + ${full.transport.fromLeftover} from leftover` : ""}{full.transport.tail ? ` + ${money(full.transport.tail)} rest` : ""}</span>
+                            <span class="muted">entered {money(full.transport.entered)}{leftoverNote(full.transport.fromLeftover)}{full.transport.tail ? ` + ${money(full.transport.tail)} rest` : ""}</span>
                             <span><b>{money(full.transport.total)}</b></span>
                         </div>
                         <div class="muted small">Leftover after rounding: {money(full.leftover)} €</div>

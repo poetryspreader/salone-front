@@ -153,7 +153,7 @@
         }
     }
 
-    // распределение остатка: +5 / −5 людям, кухне, развозу
+    // распределение остатка: +5 даёт из остатка, −5 забирает в остаток (у любого, но не ниже нуля)
     let extraWorkers = $state<Record<string, number>>({});
     let extraKitchen = $state(0);
     let extraTransport = $state(0);
@@ -170,20 +170,24 @@
     );
     const remaining = $derived(round2(leftover - given));
 
+    // забрать 5 можно, пока итог не уйдёт ниже нуля
+    const canTake = (base: number, extra: number) => round2(base + extra - 5) >= 0;
+    const workerBase = (id: string) => totalPerWorker.find((w) => w.worker === id)?.totalPayout ?? 0;
+
     function addToWorker(id: string, step: 5 | -5) {
         const current = extraWorkers[id] ?? 0;
         if (step > 0 && remaining < 5) return;
-        if (step < 0 && current <= 0) return;
+        if (step < 0 && !canTake(workerBase(id), current)) return;
         extraWorkers = { ...extraWorkers, [id]: current + step };
     }
     function addToKitchen(step: 5 | -5) {
         if (step > 0 && remaining < 5) return;
-        if (step < 0 && extraKitchen <= 0) return;
+        if (step < 0 && !canTake(meta?.totalKitchenTips ?? 0, extraKitchen)) return;
         extraKitchen += step;
     }
     function addToTransport(step: 5 | -5) {
         if (step > 0 && remaining < 5) return;
-        if (step < 0 && extraTransport <= 0) return;
+        if (step < 0 && !canTake(meta?.transportFund ?? 0, extraTransport)) return;
         extraTransport += step;
     }
 
@@ -479,12 +483,12 @@
                             {getWorkerById(w.worker)?.surname}
                         </div>
                         <div class="extra">
-                            <button aria-label="Minus 5" disabled={extra <= 0} onclick={() => addToWorker(w.worker, -5)}>−5</button>
+                            <button aria-label="Minus 5" disabled={!canTake(w.totalPayout, extra)} onclick={() => addToWorker(w.worker, -5)}>−5</button>
                             <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToWorker(w.worker, 5)}>+5</button>
                         </div>
                         <div class="payout">
                             {w.totalPayout + extra}€
-                            {#if extra > 0}<span class="plus">+{extra}</span>{/if}
+                            {#if extra > 0}<span class="plus">+{extra}</span>{:else if extra < 0}<span class="minus">{extra}</span>{/if}
                         </div>
                     </div>
                 {/each}
@@ -492,24 +496,24 @@
                 <div class="worker-row fund">
                     <div class="name">Kitchen</div>
                     <div class="extra">
-                        <button aria-label="Minus 5" disabled={extraKitchen <= 0} onclick={() => addToKitchen(-5)}>−5</button>
+                        <button aria-label="Minus 5" disabled={!canTake(meta?.totalKitchenTips ?? 0, extraKitchen)} onclick={() => addToKitchen(-5)}>−5</button>
                         <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToKitchen(5)}>+5</button>
                     </div>
                     <div class="payout">
                         {round2((meta?.totalKitchenTips ?? 0) + extraKitchen).toFixed(2)}€
-                        {#if extraKitchen > 0}<span class="plus">+{extraKitchen}</span>{/if}
+                        {#if extraKitchen > 0}<span class="plus">+{extraKitchen}</span>{:else if extraKitchen < 0}<span class="minus">{extraKitchen}</span>{/if}
                     </div>
                 </div>
 
                 <div class="worker-row fund">
                     <div class="name">Transport</div>
                     <div class="extra">
-                        <button aria-label="Minus 5" disabled={extraTransport <= 0} onclick={() => addToTransport(-5)}>−5</button>
+                        <button aria-label="Minus 5" disabled={!canTake(meta?.transportFund ?? 0, extraTransport)} onclick={() => addToTransport(-5)}>−5</button>
                         <button aria-label="Plus 5" disabled={remaining < 5} onclick={() => addToTransport(5)}>+5</button>
                     </div>
                     <div class="payout">
                         {round2((meta?.transportFund ?? 0) + extraTransport + (remaining < 5 ? remaining : 0)).toFixed(2)}€
-                        {#if extraTransport > 0}<span class="plus">+{extraTransport}</span>{/if}
+                        {#if extraTransport > 0}<span class="plus">+{extraTransport}</span>{:else if extraTransport < 0}<span class="minus">{extraTransport}</span>{/if}
                     </div>
                 </div>
             </div>
@@ -638,6 +642,11 @@
     .worker-row .plus {
         font-size: 11px;
         color: #047857;
+        margin-left: 4px;
+    }
+    .worker-row .minus {
+        font-size: 11px;
+        color: #b91c1c;
         margin-left: 4px;
     }
 
